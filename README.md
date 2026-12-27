@@ -49,7 +49,7 @@ The simulation always pauses while you are drawing or have a line selected (dash
 - **Ships** space themselves out: a ship won't leave a stop in the same direction until a sibling on the same line has had a head start (half the even spacing, max 6 s hold).
 - **Energy conduits:** every line shows its energy as glow brightness, a bright core that fills the line in proportion to energy, and a % on its start knob and HUD chip. Energy drains while its ship moves (more on longer lines) and a little per pod moved, and slowly recharges (+0.3%/s) whenever the ship carries 2 pods or fewer. Below 50% the ship slows (down to 30% speed) and the line shows red dashes. Boost charges: start with 4, +1 every 4 deliveries and every 30 s (max 8).
 - **Phase stations** have a **dashed outline**, a white ring timer, and a small filled icon of the shape (and color) they'll become next. They flip between the two shapes when the timer runs out. Pods heading there flash red in the last 3 s; on the flip, pods re-path immediately (and pods already waiting there that now match are delivered). Stabilizers: start with 2, +1 every 12 deliveries (max 4).
-- Score = pods delivered.
+- Score = pods delivered. Each delivery also issues a ticket in **Orbital Credits (`₵`)**: base fare + hop/transfer bonus + distance bonus + on-time (smooth-service) bonus when pods clear before stations overcrowd. Live run revenue shows in the header; level-clear / finish / game-over screens show total `₵`, average fare, and whether you beat your best revenue (saved per mode in `localStorage`, backward-compatible with older saves).
 
 ## Notes
 
@@ -74,4 +74,4 @@ The simulation always pauses while you are drawing or have a line selected (dash
 
   A scripted test player (greedy extend-nearest network, boosts lines under 35%) on 10 seeds lasted a median of ~137 s of sim time in v1, ~311 s in v1.1 and ~470 s (about 7.8 min; range 335–1091 s) in v2, where it also spends ship tokens on the busiest line. At Chill speed, 470 s of sim time takes about 15.7 min of real time.
 - v3: 5 levels + finish screen + saved bests, settings (shake / reduce motion), larger map with zoom/pan, cleaner header (score, level progress, round controls, line chips on their own scrolling row), footer health bar, station names. The same test bot lasts about the same in endless mode (seeds 42/7/123/2024/999: median 522 s) and clears all 5 levels on 5 seeds (L5 at ~245 s of sim time).
-- Still out of scope on purpose: orbits, wormholes, carriages, loop lines, scoring meta.
+- Still out of scope on purpose: orbits, wormholes, carriages, loop lines, dollar paywalls on editing.
