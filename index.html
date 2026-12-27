@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="theme-color" content="#05060f">
-<meta name="description" content="Neon Orbit: a quiet neon transit builder prototype.">
+<meta name="description" content="Neon Orbit: a quiet neon transit builder. Deliver pods, earn Orbital Credits (₵).">
 <link rel="icon" href="data:,">
 <title>Neon Orbit</title>
 <style>
@@ -22,7 +22,9 @@
     background:linear-gradient(rgba(5,6,15,.72), rgba(5,6,15,.94)); border-top:1px solid rgba(95,243,255,.14); }
   .btns { display:flex; gap:8px; justify-content:center; }
   .hblock { display:flex; flex-direction:column; gap:3px; min-width:0; }
-  .score { font-weight:800; font-size:20px; color:var(--amber); text-shadow:0 0 10px rgba(255,198,109,.6); white-space:nowrap; line-height:1; }
+  .scoreRow { display:flex; align-items:baseline; gap:9px; white-space:nowrap; line-height:1; }
+  .score { font-weight:800; font-size:20px; color:var(--amber); text-shadow:0 0 10px rgba(255,198,109,.6); }
+  .rev { font-weight:800; font-size:15px; color:var(--cyan); text-shadow:0 0 10px rgba(95,243,255,.5); letter-spacing:.2px; }
   .meta { font-size:11px; opacity:.6; line-height:1.1; white-space:nowrap; }
   .prog { width:120px; height:4px; border-radius:4px; background:rgba(255,198,109,.15); overflow:hidden; }
   .prog i { display:block; height:100%; width:0; background:var(--amber); box-shadow:0 0 8px var(--amber); }
@@ -67,7 +69,7 @@
 <body>
 <canvas id="c"></canvas>
 <div class="bar" id="top">
-  <div class="hblock"><div class="score" id="score">◆ 0</div><div class="meta" id="meta">seed · 0:00</div><div class="prog hide" id="prog"><i></i></div></div>
+  <div class="hblock"><div class="scoreRow"><div class="score" id="score">◆ 0</div><div class="rev" id="rev" title="Orbital Credits earned this run">₵ 0</div></div><div class="meta" id="meta">seed · 0:00</div><div class="prog hide" id="prog"><i></i></div></div>
   <div class="spacer"></div>
   <button class="sm ibtn" id="btnSpeed" title="Speed: Chill (0.5×) / 1× / 2× / 3×">Chill</button>
   <button class="sm ibtn" id="btnPause" title="Pause (Space)">❚❚</button>
@@ -141,10 +143,13 @@ const CFG = { short: 600, zoom0: 1.43, zoomMin: 1, zoomMax: 3, spread0: .7, R: 1
   drainBase: .0015, drainLen: .003, drainPod: .002, regen: .003, regenLoad: 2,   // energy per s; regen when ship carries <= 2 pods
   warn: 3, freeze: 10, boostAmt: .5, baseLines: 5, maxLines: 7, linePer: 40, maxBoosts: 8, maxStabs: 4, boostRegen: 30, boostPer: 4, stabPer: 12,
   shipPer: 20, maxShipTokens: 5, maxShipsPerLine: 3, podR: 5.5 };
+// Ticketing: each delivered pod issues a ticket in Orbital Credits (₵). Fare = base + hop/transfer + distance + on-time.
+const FARE = { base: 10, hop: 4, transfer: 6, distUnit: 50, onTimeMax: 15, onTimeFull: 12, onTimeZero: 40 };
 const SPEEDS = [.5, 1, 2, 3], speedLabel = v => v === .5 ? 'Chill' : v + '×';
 let speedPref = +(localStorage.getItem('neonOrbit.speed') || .5); if (!SPEEDS.includes(speedPref)) speedPref = .5;
 // Line metrics shown to the player: nominal round-trip time (full energy, ~0.5 s per stop) and energy drain while moving.
 const HINT_KEY = 'neonOrbit.hint2';
+const CRED = '₵';
 // Station names: made fresh for every run (purely cosmetic, so they don't affect the seeded simulation).
 const NAME_A = ['Nova', 'Vega', 'Lyra', 'Orion', 'Halo', 'Echo', 'Zephyr', 'Astra', 'Cobalt', 'Nimbus', 'Quasar', 'Solace', 'Ember', 'Tycho', 'Kepler', 'Rigel', 'Atlas', 'Iris', 'Juno', 'Polaris', 'Sable', 'Lumen', 'Opal', 'Selene', 'Corvus', 'Draco', 'Hydra', 'Mira'];
 const NAME_B = ['Gate', 'Port', 'Ring', 'Dock', 'Hub', 'Reach', 'Point', 'Yard', 'Spire', 'Hollow', 'Station', 'Rise', 'Quay', 'Arc'];
@@ -162,8 +167,10 @@ const LEVELS = [
 ];
 const settings = Object.assign({ shake: true, reduce: matchMedia('(prefers-reduced-motion: reduce)').matches }, JSON.parse(localStorage.getItem('neonOrbit.settings') || '{}'));
 const saveSettings = () => localStorage.setItem('neonOrbit.settings', JSON.stringify(settings));
-const best = () => JSON.parse(localStorage.getItem('neonOrbit.best') || '{}');   // { levels: total pods over a full 5-level run, endless: pods }
-let run = null;   // current 5-level run: { seed, scores: [] }
+// Bests: pods + revenue. Older saves only had { levels, endless }; missing *Rev keys stay 0.
+const best = () => JSON.parse(localStorage.getItem('neonOrbit.best') || '{}');
+const saveBest = b => localStorage.setItem('neonOrbit.best', JSON.stringify(b));
+let run = null;   // current 5-level run: { seed, scores: [], revenues: [] }
 let shake = 0;
 const roundTrip = (len, n) => 2 * len / CFG.speed + 2 * Math.max(0, n - 1) * .5;
 const drainPerMin = len => (CFG.drainBase + CFG.drainLen * len / 500) * 6000;   // % per minute while the ship moves
@@ -210,7 +217,7 @@ function newGame(seed, level = 0) {
   const a = playArea(), portrait = a.h >= a.w, long = Math.min(2, Math.max(1, (portrait ? a.h / a.w : a.w / a.h)));
   G = { seed, level, mapSeed, target: L ? L.target : 0, podRamp: L ? L.podRamp : CFG.podRamp, phaseOn: L ? L.phase : true, phaseP: L ? L.phaseP : .3, won: false,
     rng: mulberry32(mapSeed), names: makeNames(CFG.maxStations), cam: { x: 0, y: 0, z: VIEW_Z }, tick: 0, t: 0, portrait, W: portrait ? CFG.short : CFG.short * long, H: portrait ? CFG.short * long : CFG.short,
-    stations: [], byId: {}, lines: [], ships: [], stLines: {}, delivered: 0, boosts: 4, stabs: 2, nid: 100, lineSlots: CFG.baseLines,
+    stations: [], byId: {}, lines: [], ships: [], stLines: {}, delivered: 0, revenue: 0, boosts: 4, stabs: 2, nid: 100, lineSlots: CFG.baseLines,
     stationT: CFG.stationStart, regenT: CFG.boostRegen, over: false, undo: [], speed: speedPref, paused: false,
     draw: null, sel: null, armed: null, flips: 0, repaths: 0, transfers: 0, pingpong: 0, fx: [], shipTokens: 0, costs: {}, focus: null, hover: null, hintOpen: false };
   const sp = u => .5 + (u - .5) * CFG.spread0;   // first stations sit in the middle of the (larger) map
@@ -240,7 +247,7 @@ function spawnStation() {
 function spawnPod(st) {
   const shapes = [...new Set(G.stations.map(s => s.shape))].filter(s => s !== st.shape);
   if (!shapes.length) return;
-  st.pods.push({ id: G.nid++, shape: shapes[Math.floor(G.rng() * shapes.length)], dest: null, warn: false });
+  st.pods.push({ id: G.nid++, shape: shapes[Math.floor(G.rng() * shapes.length)], dest: null, warn: false, born: G.t, origin: st.id, hops: 0, transfers: 0 });
 }
 
 // ---------- lines (all edits go through setLines so ships/undo stay consistent) ----------
@@ -352,11 +359,15 @@ function load(sh, st, next) {
 }
 function arrive(sh) {
   const st = G.byId[sh.toId], next = nextStop(sh), ahead = onward(sh.line, st.id, next); let moved = 0;
+  for (const p of sh.pods) p.hops = (p.hops || 0) + 1;   // each stop arrival is one hop for riders
   for (let i = sh.pods.length - 1; i >= 0; i--) {
     const p = sh.pods[i];
-    if (p.shape === st.shape) { sh.pods.splice(i, 1); deliver(st); moved++; continue; }
+    if (p.shape === st.shape) { sh.pods.splice(i, 1); deliver(st, p); moved++; continue; }
     const here = platCost(st.id, p.shape);
-    if (here < Infinity && here <= bestAhead(ahead, p.shape)) { sh.pods.splice(i, 1); st.pods.push(p); moved++; G.transfers++; if ((p.was ||= []).includes(st.id)) G.pingpong++; p.was.push(st.id); }  // best alight point
+    if (here < Infinity && here <= bestAhead(ahead, p.shape)) {
+      sh.pods.splice(i, 1); st.pods.push(p); moved++; G.transfers++; p.transfers = (p.transfers || 0) + 1;
+      if ((p.was ||= []).includes(st.id)) G.pingpong++; p.was.push(st.id);
+    }
   }
   moved += load(sh, st, next);
   sh.line.energy = Math.max(0, sh.line.energy - CFG.drainPod * moved);
@@ -375,8 +386,26 @@ function addShip(l) {
   if (mine.length >= CFG.maxShipsPerLine) return toast('That line already has ' + CFG.maxShipsPerLine + ' ships');
   placeShip(l); G.shipTokens--; G.armed = null; G.dirty = true; toast('Ship added: ' + (mine.length + 1) + ' on this line');
 }
-function deliver(st) {
-  G.delivered++; G.fx.push({ x: st.x, y: st.y, t: 0, col: SHAPE_COL[st.shape], a: G.delivered * 2.4 });
+// Ticket fare for one completed trip: base + hops/transfers + distance + on-time (smooth service).
+function ticketFare(st, pod) {
+  if (!pod) return FARE.base;
+  const origin = G.byId[pod.origin], hops = pod.hops || 0, xfers = pod.transfers || 0;
+  const distBonus = origin ? Math.floor(dist(origin, st) / FARE.distUnit) : 0;
+  const age = Math.max(0, G.t - (pod.born != null ? pod.born : G.t));
+  let onTime = FARE.onTimeMax;
+  if (age > FARE.onTimeFull) {
+    const span = FARE.onTimeZero - FARE.onTimeFull;
+    onTime = Math.max(0, Math.round(FARE.onTimeMax * (1 - (age - FARE.onTimeFull) / span)));
+  }
+  // Overcrowded origin cuts the on-time bonus — reward clearing pods before stations choke.
+  if (origin && origin.over > 0) onTime = Math.floor(onTime * .4);
+  return FARE.base + hops * FARE.hop + xfers * FARE.transfer + distBonus + onTime;
+}
+function deliver(st, pod) {
+  G.delivered++;
+  const fare = ticketFare(st, pod);
+  G.revenue += fare;
+  G.fx.push({ x: st.x, y: st.y, t: 0, col: SHAPE_COL[st.shape], a: G.delivered * 2.4, fare });
   if (G.level && !G.won && G.delivered >= G.target) G.won = true;   // level cleared: the step loop stops and shows the result
   if (G.delivered % CFG.boostPer === 0 && G.boosts < CFG.maxBoosts) G.boosts++;
   if (G.delivered % CFG.stabPer === 0 && G.stabs < CFG.maxStabs) G.stabs++;
@@ -426,19 +455,31 @@ function flip(st) {
   for (const s of G.stations) for (const p of s.pods) before.set(p, p.dest);
   for (const sh of G.ships) for (const p of sh.pods) before.set(p, p.dest);
   st.shape = st.shape === ph.a ? ph.b : ph.a; ph.t = ph.period; G.flips++; G.costs = {};
-  for (let i = st.pods.length - 1; i >= 0; i--) if (st.pods[i].shape === st.shape) { st.pods.splice(i, 1); deliver(st); }
+  for (let i = st.pods.length - 1; i >= 0; i--) if (st.pods[i].shape === st.shape) { const p = st.pods.splice(i, 1)[0]; deliver(st, p); }
   refreshRoutes();                                            // immediate re-path
   for (const [p, d] of before) if (p.dest !== d) G.repaths++;
 }
 function bump(n) { if (settings.shake && !settings.reduce) shake = Math.max(shake, n); }
+function avgFare(rev, trips) { return trips ? Math.round(rev / trips) : 0; }
+function fareBreakdown(rev, trips, { bestRev, isBestRev } = {}) {
+  let s = `Revenue: <b>${CRED}${rev}</b> · avg fare ${CRED}${avgFare(rev, trips)}/trip`;
+  if (bestRev != null) s += isBestRev ? ' — <b>new best revenue!</b>' : ` (best ${CRED}${bestRev})`;
+  return s;
+}
+function recordBest(patch) {
+  const b = Object.assign(best(), patch); saveBest(b); return b;
+}
 function gameOver(st) {
   G.over = true; G.overSt = st; bump(10);
   if (G.level) {
-    $('overTxt').innerHTML = `${st.name} got too crowded.<br>Level ${G.level}: <b>${G.delivered}</b> of ${G.target} pods in ${fmt(G.t)}.<br>Retry this level as often as you like; earlier levels stay cleared.`;
+    $('overTxt').innerHTML = `${st.name} got too crowded.<br>Level ${G.level}: <b>${G.delivered}</b> of ${G.target} pods in ${fmt(G.t)}.<br>${fareBreakdown(G.revenue, G.delivered)}.<br>Retry this level as often as you like; earlier levels stay cleared.`;
     $('btnRestart').textContent = 'Retry level ' + G.level; $('btnNew').classList.add('hide');
   } else {
-    const b = best(), isBest = G.delivered > (b.endless || 0); if (isBest) { b.endless = G.delivered; localStorage.setItem('neonOrbit.best', JSON.stringify(b)); }
-    $('overTxt').innerHTML = `${st.name} got too crowded.<br>You delivered <b>${G.delivered}</b> pods in ${fmt(G.t)}.${isBest ? ' <b>New best!</b>' : ' Best: ' + b.endless + '.'}<br>Map seed ${G.seed}`;
+    const b = best(), isBest = G.delivered > (b.endless || 0), isBestRev = G.revenue > (b.endlessRev || 0);
+    const patch = {}; if (isBest) patch.endless = G.delivered; if (isBestRev) patch.endlessRev = G.revenue;
+    if (isBest || isBestRev) recordBest(patch);
+    const bb = best();
+    $('overTxt').innerHTML = `${st.name} got too crowded.<br>You delivered <b>${G.delivered}</b> pods in ${fmt(G.t)}.${isBest ? ' <b>New best!</b>' : ' Best: ' + (bb.endless || 0) + '.'}<br>${fareBreakdown(G.revenue, G.delivered, { bestRev: bb.endlessRev || 0, isBestRev })}<br>Map seed ${G.seed}`;
     $('btnRestart').textContent = 'Restart same map'; $('btnNew').classList.remove('hide');
   }
   $('over').classList.add('show');
@@ -446,27 +487,37 @@ function gameOver(st) {
 function levelDone() {
   if (G.over) return; G.over = true;
   run.scores[G.level - 1] = G.delivered;
-  const total = run.scores.reduce((a, b) => a + b, 0), last = G.level === LEVELS.length;
+  (run.revenues ||= [])[G.level - 1] = G.revenue;
+  const total = run.scores.reduce((a, b) => a + b, 0), revTotal = run.revenues.reduce((a, b) => a + (b || 0), 0);
+  const last = G.level === LEVELS.length;
   if (last) {
-    const b = best(), isBest = total > (b.levels || 0); if (isBest) { b.levels = total; localStorage.setItem('neonOrbit.best', JSON.stringify(b)); }
+    const b0 = best(), isBest = total > (b0.levels || 0), isBestRev = revTotal > (b0.levelsRev || 0);
+    const patch = {}; if (isBest) patch.levels = total; if (isBestRev) patch.levelsRev = revTotal;
+    if (isBest || isBestRev) recordBest(patch);
+    const b = best();
     $('lvlTitle').textContent = '✦ You finished Neon Orbit ✦';
-    $('lvlTxt').innerHTML = `All ${LEVELS.length} levels cleared.<br>Total: <b>${total}</b> pods${isBest ? ' — <b>new best!</b>' : ` (best ${b.levels})`}.<br>That's the whole run. Thanks for playing!`;
+    $('lvlTxt').innerHTML = `All ${LEVELS.length} levels cleared.<br>Total: <b>${total}</b> pods${isBest ? ' — <b>new best!</b>' : ` (best ${b.levels || 0})`}.<br>${fareBreakdown(revTotal, total, { bestRev: b.levelsRev || 0, isBestRev })}<br>That's the whole run. Thanks for playing!`;
     $('btnNext').textContent = 'Play again';
   } else {
     $('lvlTitle').textContent = `Level ${G.level} cleared!`;
-    $('lvlTxt').innerHTML = `${LEVELS[G.level - 1].name}: <b>${G.delivered}</b> pods in ${fmt(G.t)}.<br>Next: Level ${G.level + 1}, ${LEVELS[G.level].name} (${LEVELS[G.level].target} pods).`;
+    $('lvlTxt').innerHTML = `${LEVELS[G.level - 1].name}: <b>${G.delivered}</b> pods in ${fmt(G.t)}.<br>${fareBreakdown(G.revenue, G.delivered)} · run so far ${CRED}${revTotal}.<br>Next: Level ${G.level + 1}, ${LEVELS[G.level].name} (${LEVELS[G.level].target} pods).`;
     $('btnNext').textContent = 'Next level';
   }
   $('lvl').classList.add('show');
 }
 function startLevel(n) {
   closeConfirm(); ['over', 'lvl', 'title'].forEach(id => $(id).classList.remove('show'));
-  if (n === 1 || !run) run = { seed: seed0, scores: [] };
+  if (n === 1 || !run) run = { seed: seed0, scores: [], revenues: [] };
   newGame(run.seed, n); screen = 'play'; fit();
   toast(`Level ${n}: ${LEVELS[n - 1].name} · deliver ${LEVELS[n - 1].target} pods`);
 }
 function toMenu() { closeConfirm(); ['over', 'lvl'].forEach(id => $(id).classList.remove('show')); screen = 'title'; showBest(); $('title').classList.add('show'); newGame(seed0); }
-function showBest() { const b = best(); $('bestTxt').textContent = (b.levels ? 'Best 5-level run: ' + b.levels + ' pods' : '') + (b.levels && b.endless ? ' · ' : '') + (b.endless ? 'Best endless: ' + b.endless + ' pods' : ''); }
+function showBest() {
+  const b = best(), parts = [];
+  if (b.levels) parts.push('Best 5-level: ' + b.levels + ' pods' + (b.levelsRev ? ' · ' + CRED + b.levelsRev : ''));
+  if (b.endless) parts.push('Best endless: ' + b.endless + ' pods' + (b.endlessRev ? ' · ' + CRED + b.endlessRev : ''));
+  $('bestTxt').textContent = parts.join(' · ');
+}
 
 // ---------- input ----------
 let ptr = null, pressTimer = 0, tapTimer = 0, lastTap = null;
@@ -621,6 +672,7 @@ let chipKey = '';
 function ui() {
   if (!G) return;
   $('score').textContent = '◆ ' + G.delivered + (G.level ? ' / ' + G.target : '');
+  $('rev').textContent = CRED + ' ' + G.revenue;
   $('prog').classList.toggle('hide', !G.level); if (G.level) $('prog').firstChild.style.width = Math.min(100, 100 * G.delivered / G.target) + '%';
   const hp = G.over && !G.won ? 0 : 1 - G.stations.reduce((m, s) => Math.max(m, s.over / CFG.overLimit), 0), hpc = hp > .6 ? '#3ddc84' : hp > .3 ? '#ffb347' : '#ff2d55';
   G.health = hp; $('hpBar').style.width = (hp * 100).toFixed(1) + '%'; $('hpBar').style.background = hpc; $('hpBar').style.boxShadow = '0 0 10px ' + hpc;
@@ -789,12 +841,21 @@ function render(now) {
     sh.pods.forEach((q, i) => drawPod(q, -11 + (i % 3) * 11, i < 3 ? -4.5 : 5, now, 4.3));
     ctx.restore();
   }
-  for (const f of G.fx) {   // delivery: a soft ring plus 6 sparks in the shape's color (skipped with reduce motion)
-    f.t += 1 / 60; if (settings.reduce) { f.t = 1; continue; }
-    ctx.strokeStyle = `rgba(157,255,138,${1 - f.t})`; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(f.x, f.y, CFG.R + f.t * 30, 0, TAU); ctx.stroke();
-    ctx.fillStyle = f.col || '#9dff8a'; ctx.globalAlpha = 1 - f.t;
-    for (let i = 0; i < 6; i++) { const a = f.a + i * TAU / 6, r = CFG.R + 6 + f.t * 40; ctx.fillRect(f.x + Math.cos(a) * r - 1.5, f.y + Math.sin(a) * r - 1.5, 3, 3); }
-    ctx.globalAlpha = 1;
+  for (const f of G.fx) {   // delivery: soft ring + sparks (skipped with reduce motion) + floating +₵ fare
+    f.t += 1 / 60;
+    if (!settings.reduce) {
+      ctx.strokeStyle = `rgba(157,255,138,${1 - f.t})`; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(f.x, f.y, CFG.R + f.t * 30, 0, TAU); ctx.stroke();
+      ctx.fillStyle = f.col || '#9dff8a'; ctx.globalAlpha = 1 - f.t;
+      for (let i = 0; i < 6; i++) { const a = f.a + i * TAU / 6, r = CFG.R + 6 + f.t * 40; ctx.fillRect(f.x + Math.cos(a) * r - 1.5, f.y + Math.sin(a) * r - 1.5, 3, 3); }
+      ctx.globalAlpha = 1;
+    }
+    if (f.fare != null && f.t < 1) {
+      // Sit above the station name, then drift up so it doesn't cover the label.
+      const a = Math.max(0, 1 - f.t), ty = f.y - CFG.R - 34 - f.t * 22, txt = '+' + CRED + f.fare;
+      ctx.globalAlpha = a; ctx.font = '700 12px system-ui'; ctx.textAlign = 'center';
+      ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(5,6,15,.9)'; ctx.fillStyle = '#5ff3ff';
+      ctx.strokeText(txt, f.x, ty); ctx.fillText(txt, f.x, ty); ctx.globalAlpha = 1;
+    } else if (settings.reduce && f.fare == null) f.t = 1;
   }
   if (G.fx.length > 40) G.fx.splice(0, G.fx.length - 40);
   G.fx = G.fx.filter(f => f.t < 1);
@@ -868,7 +929,7 @@ requestAnimationFrame(frame);
 
 // small hook for automated tests
 window.__dbg = {
-  setZoom(z) { G.cam.z = z; G.cam.x = G.W / 2; G.cam.y = G.H / 2; fit(); }, get G() { return G; }, get screen() { return screen; }, get run() { return run; }, get shake() { return shake; }, settings, simRunning, startLevel,
+  setZoom(z) { G.cam.z = z; G.cam.x = G.W / 2; G.cam.y = G.H / 2; fit(); }, get G() { return G; }, get screen() { return screen; }, get run() { return run; }, get shake() { return shake; }, settings, simRunning, startLevel, FARE, ticketFare,
   step(n = 1) { for (let i = 0; i < n && !G.over; i++) step(); },
   ff(sec) { this.step(Math.round(sec / STEP)); },
   toScreen(id) { const s = G.byId[id]; return { x: ox + s.x * sc, y: oy + s.y * sc }; },
@@ -878,6 +939,7 @@ window.__dbg = {
   addShip(id) { addShip(G.lines.find(l => l.id === id)); }, platCost: (sid, shape) => platCost(sid, shape),
   defs: () => lineDefs(), edit(defs) { editLines(defs); }, boost(id) { boost(G.lines.find(l => l.id === id)); }, freeSlot: () => freeSlot(),
   knobs: () => knobs().map(k => ({ line: k.line.id, end: k.end, x: ox + k.x * sc, y: oy + k.y * sc })),
+  deliverAt(sid, pod) { deliver(G.byId[sid], pod); },
 };
 </script>
 </body>
